@@ -5,6 +5,17 @@ const SHOWCASE_GAMES = ["genshin", "starrail"];
 const SHOWCASE_ALIASES = { gi: "genshin", hsr: "starrail" };
 const MAX_CODES_SHOWN = 10;
 
+// The system instruction's Tool layer: when to use Tools. What each one does and takes is in its
+// definition, which providers receive separately. Keep it static so prompt caches keep hitting.
+export const TOOL_GUIDE = [
+  "- Player profiles, redeem codes, news and the current time must come from a Tool call made for this reply, even if you answered the same question before.",
+  "- Your earlier replies may be wrong. Their Tool results are gone, so never reuse their facts.",
+  "- If the member asks you to check again, call the Tool again.",
+  "- Never say you checked something unless you called the Tool for this reply. If a Tool fails or none fits, say so.",
+  "- Small talk needs no Tool.",
+  "- These rules come before staying in character; keep the character's voice while following them.",
+].join("\n");
+
 function formatJakartaTime(date) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-CA", {
@@ -131,7 +142,7 @@ export function createTools({ search, getCodes, getPlayer, now = () => new Date(
     {
       name: "get_player_showcase",
       description:
-        "Look up a Genshin Impact or Honkai Star Rail player profile and showcase characters (name, level, element, constellations or eidolons) by UID. Game enum: genshin = Genshin Impact, starrail = Honkai Star Rail. Use only a UID the member gave in this Conversation; if none was given, ask them for it. Never guess a UID, player stats, or characters.",
+        "Look up a Genshin Impact or Honkai Star Rail player profile and showcase characters (name, level, element, constellations or eidolons) by UID. Game enum: genshin = Genshin Impact, starrail = Honkai Star Rail. Call it every time the member asks about a player, even if an earlier reply already listed results. Use only a UID the member gave in this Conversation; if none was given, ask them for it. Never guess a UID, player stats, or characters.",
       parameters: {
         type: "object",
         properties: {

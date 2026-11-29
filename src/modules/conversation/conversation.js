@@ -1,4 +1,5 @@
 import { titleCase } from "../../utils/titleCase.js";
+import { TOOL_GUIDE } from "../ai/tools.js";
 import { DEFAULT_TOKEN_BUDGET, IDLE_EXPIRY_MS, buildKey, normalizeTurn } from "./shared.js";
 import { estimateTokens } from "./tokens.js";
 
@@ -121,8 +122,10 @@ export function createConversation({
   }
 
   function buildSystemInstruction(persona, summary) {
-    const base = `${persona} ${RULES}`;
-    return summary ? `${base}\n\n[Summary] ${summary}` : base;
+    // Layers: who you are, fixed rules, how to use Tools, then what happened so far.
+    const layers = [persona.trim(), `[Rules]\n${RULES}`, `[Tools]\n${TOOL_GUIDE}`];
+    if (summary) layers.push(`[Summary] ${summary}`);
+    return layers.join("\n\n");
   }
 
   const measure = (key, summaryTokens, turns) =>
