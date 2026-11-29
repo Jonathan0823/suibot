@@ -21,7 +21,7 @@ The Persona's notes on the older part of a Conversation: who the member is, what
 _Avoid_: recap, session summary
 
 **Context Window**:
-Everything the Persona sees when it replies: its own instructions, the Conversation's Summary, and as many recent Turns as fit within a fixed size.
+Everything the Persona sees when it replies: its own instructions, the Conversation's Summary, and as many recent Turns as fit within a size derived from the enabled models.
 _Avoid_: prompt, memory, context
 
 **Compaction**:

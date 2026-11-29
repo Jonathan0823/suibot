@@ -1,4 +1,6 @@
 export const IDLE_EXPIRY_MS = 24 * 60 * 60 * 1000;
+// Used when no model context size is known.
+export const DEFAULT_TOKEN_BUDGET = 8000;
 
 // Records written before Turns carried a role stored { sender, content }.
 export function normalizeTurn(turn, persona) {
