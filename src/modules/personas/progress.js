@@ -47,6 +47,8 @@ export function createProgress(message) {
     const previous = status;
     status = (async () => {
       const sent = await previous;
+      // The answer is waiting on this queue: a state that has already ended is not worth a request.
+      if (finished && previous) return sent;
       if (!sent) return replyWith(text).catch(() => null);
       await sent.edit(outgoing(text)).catch(() => {});
       return sent;

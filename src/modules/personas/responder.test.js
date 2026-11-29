@@ -197,8 +197,8 @@ describe("reply progress and delivery", () => {
     const playerDone = model.request.onToolStart("get_player_showcase");
     playerDone(false);
     searchDone(true);
-    model.answer("yo");
     await wait(1000);
+    model.answer("yo");
     await done;
     expect(ops).toEqual([
       ["reply", THINKING],
@@ -207,6 +207,21 @@ describe("reply progress and delivery", () => {
       ["edit", "-# 🔧 Searching the web..."],
       ["edit", THINKING],
       ["edit", "yo\n-# 🔧 web search ✓ · player showcase ✗ failed"],
+    ]);
+  });
+
+  it("drops status updates still queued when the answer is ready", async () => {
+    const { message, ops } = discord({ replyDelayMs: 1000 });
+    const { model, done } = start(message);
+    await wait(0);
+    model.request.onToolStart("web_search")(true);
+    model.request.onToolStart("get_player_showcase")(true);
+    model.answer("yo");
+    await wait(1000);
+    await done;
+    expect(ops).toEqual([
+      ["reply", THINKING],
+      ["edit", "yo\n-# 🔧 web search ✓ · player showcase ✓"],
     ]);
   });
 
