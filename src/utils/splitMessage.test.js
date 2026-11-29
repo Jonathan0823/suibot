@@ -125,3 +125,29 @@ describe("splitMessage", () => {
     }
   });
 });
+
+describe("splitMessage fence-like content", () => {
+  it("keeps a fence with trailing text as content of the open block", () => {
+    const parts = splitMessage(["```js", "```literal", "y".repeat(60), "```"].join("\n"), 40);
+    for (const part of parts) expect(part.startsWith("```js\n")).toBe(true);
+  });
+
+  it("does not drop a part holding only a fence-like content line", () => {
+    const text = ["```", "x".repeat(32), "```literal", "y".repeat(32), "```"].join("\n");
+    expect(splitMessage(text, 40).join("\n")).toContain("```literal");
+  });
+
+  it("treats a shorter fence inside a longer block as content", () => {
+    const parts = splitMessage(["````md", "```", "y".repeat(60), "````"].join("\n"), 40);
+    for (const part of parts) {
+      expect(part.startsWith("````md\n")).toBe(true);
+      expect(part.endsWith("\n````")).toBe(true);
+      expect(part.length).toBeLessThanOrEqual(40);
+    }
+  });
+
+  it("terminates on an absurdly long backtick run", () => {
+    const parts = splitMessage("`".repeat(100), 20);
+    expect(parts.join("")).toBe("`".repeat(100));
+  });
+});

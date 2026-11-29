@@ -1,16 +1,21 @@
-const FENCE = "```";
-const FENCE_CLOSE_LENGTH = `\n${FENCE}`.length;
 const MIN_MAX_LENGTH = 12;
 // A fence line with at most a language name: nothing a reader would miss.
-const BARE_FENCE = /^```[\w+#.-]{0,20}\s*$/;
+const BARE_FENCE = /^`{3,}[\w+#.-]{0,20}\s*$/;
+const backticksOf = (line) => line.match(/^`*/)[0];
 
 // Tracks the fence line that is open after `line`, or null when outside a code block.
-function nextFence(openFence, line) {
-  // A one-line ```code``` span closes itself, so it opens nothing.
-  if (!line.startsWith(FENCE) || (openFence === null && line.includes(FENCE, FENCE.length))) {
+function nextFence(openFence, line, maxLength) {
+  const run = backticksOf(line);
+  if (run.length < 3) {
     return openFence;
   }
-  return openFence === null ? line : null;
+  const after = line.slice(run.length);
+  if (openFence !== null) {
+    // Only a bare run at least as long as the opener closes it; anything else is content.
+    return run.length >= backticksOf(openFence).length && !after.trim() ? null : openFence;
+  }
+  // A one-line ```code``` span opens nothing, nor does a run too long to repeat in every part.
+  return after.includes("`") || 2 * run.length + 4 > maxLength ? null : line;
 }
 
 // Splits `text` so the first piece is at most `room` characters, preferring a whitespace cut.
@@ -54,22 +59,24 @@ function splitMessage(message, maxLength = 2000) {
     maxLength -
     headerLength() -
     (lines.length > 0 ? bodyLength + 1 : 0) -
-    (fence === null ? 0 : FENCE_CLOSE_LENGTH);
+    (fence === null ? 0 : backticksOf(fence).length + 1);
 
-  const append = (text) => {
+  const append = (text, isDelimiter) => {
     bodyLength = lines.length === 0 ? text.length : bodyLength + 1 + text.length;
-    lines.push(text);
+    lines.push({ text, isDelimiter });
   };
 
   const render = (closeFence) => {
     const head = reopen === null ? "" : `${reopen}\n`;
-    const tail = closeFence ? `\n${FENCE}` : "";
-    return (head + lines.join("\n") + tail).trim();
+    const tail = closeFence ? `\n${backticksOf(openFence)}` : "";
+    return (head + lines.map(({ text }) => text).join("\n") + tail).trim();
   };
 
-  // Parts holding only whitespace and fence lines are dropped.
+  // Parts holding only whitespace and bare delimiter lines are dropped.
   const emit = (closeFence) => {
-    if (lines.some((line) => line.trim() && !BARE_FENCE.test(line))) {
+    if (
+      lines.some(({ text, isDelimiter }) => text.trim() && !(isDelimiter && BARE_FENCE.test(text)))
+    ) {
       parts.push(render(closeFence));
     }
   };
@@ -82,13 +89,15 @@ function splitMessage(message, maxLength = 2000) {
       reopen = null;
     } else {
       // A reopened block needs room for at least a surrogate pair.
-      const limit = Math.min(maxLength / 2, maxLength - FENCE_CLOSE_LENGTH - 3);
-      reopen = openFence.length <= limit ? openFence : FENCE;
+      const run = backticksOf(openFence);
+      const limit = Math.min(maxLength / 2, maxLength - run.length - 4);
+      reopen = openFence.length <= limit ? openFence : run;
     }
   };
 
   for (const line of message.split("\n")) {
-    const after = nextFence(openFence, line);
+    const after = nextFence(openFence, line, maxLength);
+    const isDelimiter = after !== openFence;
     let rest = line;
     while (rest.length > roomFor(after)) {
       if (lines.length > 0) {
@@ -97,12 +106,12 @@ function splitMessage(message, maxLength = 2000) {
       }
       // A cut fence line takes effect with its first piece.
       const [piece, remainder] = findCut(rest, roomFor(openFence ?? after));
-      append(piece);
+      append(piece, isDelimiter && rest === line);
       openFence = after;
       flush();
       rest = remainder;
     }
-    append(rest);
+    append(rest, isDelimiter && rest === line);
     openFence = after;
   }
 

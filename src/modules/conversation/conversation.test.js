@@ -724,3 +724,43 @@ describe("Conversation with a resolved budget", () => {
     expect(calls[0].turns).toHaveLength(history.length + 1);
   });
 });
+
+describe("Conversation whose newest Turns exceed the budget", () => {
+  const key = "g1:c1:u1:hutao";
+  const turns = (count, chars) =>
+    Array.from({ length: count }, (_, i) => ({
+      role: i % 2 ? "model" : "user",
+      text: `${i}${"x".repeat(chars)}`,
+    }));
+  const historyTokens = (request) =>
+    request.turns.slice(0, -1).reduce((sum, turn) => sum + estimateTokens(turn.text), 0) +
+    estimateTokens(request.systemInstruction.split("[Summary] ")[1] ?? "");
+
+  async function run({ recent, tokenBudget, summaryFails = false }) {
+    const store = createMemoryStore();
+    await store.put(key, { recent, summary: "", lastActive: 1_000 });
+    const calls = [];
+    const generate = async (request) => {
+      calls.push(request);
+      if (request.googleSearch !== false) return { text: "ok", usage: null };
+      if (summaryFails) throw new Error("down");
+      return { text: "notes", usage: null };
+    };
+    const conversation = createConversation({ store, generate, now: () => 1_000, tokenBudget });
+    await say(conversation, "hi");
+    return calls.find((call) => call.googleSearch !== false);
+  }
+
+  for (const summaryFails of [false, true]) {
+    it(`sends history within the budget (summary fails: ${summaryFails})`, async () => {
+      const reply = await run({ recent: turns(8, 3000), tokenBudget: 2400, summaryFails });
+      expect(historyTokens(reply)).toBeLessThanOrEqual(2400);
+      expect(reply.turns[0].role).toBe("user");
+    });
+  }
+
+  it("sends only the new message when no stored Turn fits", async () => {
+    const reply = await run({ recent: turns(2, 9000), tokenBudget: 1500 });
+    expect(reply.turns).toHaveLength(1);
+  });
+});

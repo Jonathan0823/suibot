@@ -25,7 +25,7 @@ export function createContextBudget({
   let lastBudget = null;
 
   function refresh(entry, provider) {
-    entry.pending ??= (async () => {
+    const lookup = async () => {
       let size = null;
       try {
         const apiKey = getApiKey(provider, env.AI_ENCRYPTION_KEY);
@@ -40,8 +40,11 @@ export function createContextBudget({
       } else {
         entry.failedAt = now();
       }
+    };
+    // Cleared in finally(), which runs after the assignment even when lookup() never suspends.
+    entry.pending ??= lookup().finally(() => {
       entry.pending = null;
-    })();
+    });
     return entry.pending;
   }
 

@@ -92,3 +92,27 @@ describe("context budget", () => {
     expect(await resolve()).toBe(6000);
   });
 });
+
+describe("context budget lookup recovery", () => {
+  it("retries after the API key lookup throws once", async () => {
+    const clock = { t: 0 };
+    let broken = true;
+    const resolve = createContextBudget({
+      loadConfig: async () => ({ providers: [provider("m")] }),
+      getApiKey: () => {
+        if (broken) throw new Error("no key");
+        return "k";
+      },
+      catalog: { getContextTokens: async () => 20_000 },
+      env: {},
+      now: () => clock.t,
+      backoffMs: 1000,
+    });
+    expect(await resolve()).toBe(8000);
+    broken = false;
+    clock.t = 2000;
+    await resolve();
+    await settle();
+    expect(await resolve()).toBe(12_000);
+  });
+});

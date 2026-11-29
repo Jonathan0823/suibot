@@ -145,14 +145,25 @@ export function createConversation({
 
   // How many of the oldest Turns to fold: enough that the new Summary (reserved at its cap) plus
   // the remaining Turns fit in compactTo, never the last keepTurns where a boundary allows.
-  function foldCount(key, recent, budget) {
+  // With `mustFit`, Turns that stay must also fit the budget, even if that folds some of keepTurns.
+  function foldCount(key, recent, budget, { mustFit = false } = {}) {
     const maxFold = Math.max(0, recent.length - cfg.keepTurns);
     const target = budget * cfg.compactTo;
     let wanted = 1;
     while (wanted < maxFold && measure(key, cfg.summaryTokens, recent.slice(wanted)) > target) {
       wanted++;
     }
-    return chooseCut(recent, wanted, maxFold, { pastMax: true });
+    const cut = chooseCut(recent, wanted, maxFold, { pastMax: true });
+    const kept = measure(key, cfg.summaryTokens, recent.slice(cut));
+    return mustFit && kept > budget ? fittingCut(key, cfg.summaryTokens, recent, budget) : cut;
+  }
+
+  // The first member Turn from which the rest fits the budget; recent.length when none does.
+  function fittingCut(key, summaryTokens, recent, budget) {
+    const cut = recent.findIndex(
+      (turn, i) => turn.role === "user" && measure(key, summaryTokens, recent.slice(i)) <= budget,
+    );
+    return cut === -1 ? recent.length : cut;
   }
 
   // Drops the oldest Turns (never the last keepTurns) until Summary plus Turns fit the budget.
@@ -166,7 +177,7 @@ export function createConversation({
     return recent.slice(chooseCut(recent, wanted, maxCut));
   }
 
-  async function compactOnce(key, { requestId, commandName }, budget) {
+  async function compactOnce(key, { requestId, commandName }, budget, options) {
     const stored = await store.get(key);
     if (!stored) return;
     const record = {
@@ -175,7 +186,7 @@ export function createConversation({
     };
     const before = tokensOf(key, record.summary ?? "", record.recent);
     if (before <= budget * cfg.compactAt) return;
-    const folded = foldCount(key, record.recent, budget);
+    const folded = foldCount(key, record.recent, budget, options);
     if (folded === 0) return;
 
     let next = null;
@@ -269,8 +280,17 @@ export function createConversation({
       // An oversized request (say, after falling back to a smaller model) would fail, and
       // Compaction otherwise only runs after a reply. Called directly: we hold this key's queue.
       if (tokensOf(key, conversation.summary, conversation.recent) > budget) {
-        await compactOnce(key, compaction, budget).catch(logCompactionError(compaction));
+        await compactOnce(key, compaction, budget, { mustFit: true }).catch(
+          logCompactionError(compaction),
+        );
         conversation = await load(key, at, scope.commandName);
+        // Final check: drop whatever still does not fit. The Summary is always kept, so a Summary
+        // larger than the whole budget is sent with no stored Turns.
+        const { summary, recent } = conversation;
+        if (tokensOf(key, summary, recent) > budget) {
+          const cut = fittingCut(key, estimateTokens(summary), recent, budget);
+          conversation = { summary, recent: recent.slice(cut) };
+        }
       }
 
       const memberTurn = { role: "user", text: `from ${speaker}: ${userText}` };
