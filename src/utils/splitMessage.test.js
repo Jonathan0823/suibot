@@ -81,4 +81,47 @@ describe("splitMessage", () => {
       }
     }
   });
+
+  it("closes and reopens a fence opened by an over-long line", () => {
+    const text = `\`\`\`${"x".repeat(60)}\nmore code\n\`\`\``;
+    const parts = splitMessage(text, 30);
+    for (const p of parts) {
+      expect(p.length).toBeLessThanOrEqual(30);
+      expect(p.startsWith("```")).toBe(true);
+      expect(p.endsWith("\n```")).toBe(true);
+    }
+    expect(parts.join("").split("x").length - 1).toBe(60);
+  });
+
+  it("does not treat a one-line code span as an opening fence", () => {
+    const parts = splitMessage("```code```\nalpha bravo charlie", 12);
+    expect(parts).toEqual(["```code```", "alpha bravo", "charlie"]);
+  });
+
+  it("does not split a surrogate pair on a hard cut", () => {
+    const text = `a${"😀".repeat(20)}`;
+    const parts = splitMessage(text, 12);
+    expect(parts.join("")).toBe(text);
+    for (const p of parts) expect(p.isWellFormed()).toBe(true);
+    const fenced = splitMessage(`\`\`\`abc\n${"😀".repeat(10)}\n\`\`\``, 12);
+    for (const p of fenced) expect(p.isWellFormed() && p.length <= 12).toBe(true);
+  });
+
+  it("returns no parts for blank input", () => {
+    expect(splitMessage("")).toEqual([]);
+    expect(splitMessage("  \n\t ")).toEqual([]);
+    expect(splitMessage(" \n".repeat(20), 12)).toEqual([]);
+  });
+
+  it("never returns a code block with no content", () => {
+    for (const text of [
+      `\`\`\`js\n${"x".repeat(12)}\n\`\`\``,
+      `\`\`\`js ${"y".repeat(30)}\n\`\`\``,
+      `\`\`\`\n${" ".repeat(40)}\n\`\`\``,
+    ]) {
+      for (const p of splitMessage(text, 14)) {
+        expect(p.replace(/^```(js)?$/gm, "").trim()).not.toBe("");
+      }
+    }
+  });
 });

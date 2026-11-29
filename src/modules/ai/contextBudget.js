@@ -1,9 +1,9 @@
+import { DEFAULT_TOKEN_BUDGET } from "../conversation/shared.js";
 import { getProviderApiKey, loadAiConfig } from "./config.js";
 import { modelCatalog } from "./modelCatalog.js";
 
 const SAFETY_FRACTION = 0.6;
 const DEFAULT_CEILING = 32_000;
-const DEFAULT_FALLBACK = 8000;
 const DEFAULT_BACKOFF_MS = 60_000;
 
 const positive = (value, otherwise) => (Number(value) > 0 ? Number(value) : otherwise);
@@ -59,7 +59,7 @@ export function createContextBudget({
   }
 
   return async function resolveBudget() {
-    const fallback = positive(env.CONVERSATION_TOKEN_BUDGET, DEFAULT_FALLBACK);
+    const fallback = positive(env.CONVERSATION_TOKEN_BUDGET, DEFAULT_TOKEN_BUDGET);
     try {
       const { providers } = await loadConfig();
       const sizes = await Promise.all(providers.map(sizeOf));

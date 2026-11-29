@@ -1,10 +1,13 @@
 const FENCE = "```";
-const FENCE_CLOSE_LENGTH = "\n```".length;
+const FENCE_CLOSE_LENGTH = `\n${FENCE}`.length;
 const MIN_MAX_LENGTH = 12;
+// A fence line with at most a language name: nothing a reader would miss.
+const BARE_FENCE = /^```[\w+#.-]{0,20}\s*$/;
 
 // Tracks the fence line that is open after `line`, or null when outside a code block.
 function nextFence(openFence, line) {
-  if (!line.startsWith(FENCE)) {
+  // A one-line ```code``` span closes itself, so it opens nothing.
+  if (!line.startsWith(FENCE) || (openFence === null && line.includes(FENCE, FENCE.length))) {
     return openFence;
   }
   return openFence === null ? line : null;
@@ -20,10 +23,15 @@ function findCut(text, room) {
       return [text.slice(0, i), text.slice(i + 1)];
     }
   }
-  return [text.slice(0, room), text.slice(room)];
+  // Never cut between the two halves of a surrogate pair.
+  const end = text.codePointAt(room - 1) > 0xffff ? room - 1 : room;
+  return [text.slice(0, end), text.slice(end)];
 }
 
 function splitMessage(message, maxLength = 2000) {
+  if (!message.trim()) {
+    return [];
+  }
   if (message.length <= maxLength) {
     return [message];
   }
@@ -59,17 +67,23 @@ function splitMessage(message, maxLength = 2000) {
     return (head + lines.join("\n") + tail).trim();
   };
 
-  const flush = () => {
-    const text = render(openFence !== null);
-    if (text) {
-      parts.push(text);
+  // Parts holding only whitespace and fence lines are dropped.
+  const emit = (closeFence) => {
+    if (lines.some((line) => line.trim() && !BARE_FENCE.test(line))) {
+      parts.push(render(closeFence));
     }
+  };
+
+  const flush = () => {
+    emit(openFence !== null);
     lines = [];
     bodyLength = 0;
     if (openFence === null) {
       reopen = null;
     } else {
-      reopen = openFence.length <= Math.floor(maxLength / 2) ? openFence : FENCE;
+      // A reopened block needs room for at least a surrogate pair.
+      const limit = Math.min(maxLength / 2, maxLength - FENCE_CLOSE_LENGTH - 3);
+      reopen = openFence.length <= limit ? openFence : FENCE;
     }
   };
 
@@ -81,8 +95,10 @@ function splitMessage(message, maxLength = 2000) {
         flush();
         continue;
       }
-      const [piece, remainder] = findCut(rest, roomFor(openFence));
+      // A cut fence line takes effect with its first piece.
+      const [piece, remainder] = findCut(rest, roomFor(openFence ?? after));
       append(piece);
+      openFence = after;
       flush();
       rest = remainder;
     }
@@ -90,12 +106,7 @@ function splitMessage(message, maxLength = 2000) {
     openFence = after;
   }
 
-  if (lines.length > 0) {
-    const text = render(false);
-    if (text) {
-      parts.push(text);
-    }
-  }
+  emit(false);
 
   return parts;
 }

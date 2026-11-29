@@ -5,7 +5,6 @@ A Conversation's Context Window is one global token budget for the Summary plus 
 ## Consequences
 
 - The budget can shrink between replies. A Conversation already over it is compacted before generating, because the oversized request could fail and Compaction otherwise runs only after a successful reply.
-
 - Never put anything that changes per request (such as the current time) in the system instruction, and never rewrite a stored Turn. Either one breaks the cached prefix.
 - Anything a Summary leaves out is lost for good. If the summary call fails and the Conversation reaches 100% of the budget, the oldest Turns are dropped without being summarized.
 - Tool calls and their results live only inside one reply and are not stored as Turns.

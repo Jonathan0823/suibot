@@ -3,12 +3,14 @@ const TOOL_STATUS_DELAY_MS = 3000;
 const REPLY_STATUS_DELAY_MS = 8000;
 
 const GENERIC_STATUS = "Still working on it...";
-const TOOL_STATUS = {
+export const TOOL_STATUS = {
   web_search: "Searching the web...",
   get_current_time: "Checking the time...",
   get_redeem_codes: "Checking codes...",
   get_player_showcase: "Looking up the player...",
 };
+
+const EMPTY_ANSWER = "Sorry, I have nothing to say to that.";
 
 const outgoing = (content) => ({
   content,
@@ -72,7 +74,7 @@ export function createProgress(message) {
     delivered = true;
   }
 
-  async function deliver([first, ...rest]) {
+  async function deliver([first = EMPTY_ANSWER, ...rest]) {
     stop();
     await sendFirst(first);
     for (const part of rest) await sendToChannel(message, part);
