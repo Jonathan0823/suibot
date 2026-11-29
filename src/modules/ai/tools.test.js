@@ -234,4 +234,18 @@ describe("Tool descriptions", () => {
     await tool.run({ game: given, uid: "800000002" });
     expect(getPlayer).toHaveBeenCalledWith(expected, "800000002");
   });
+
+  it.each([
+    ["a UID after asking about HSR", ["bisa lihat aku hsr ku?", "808791484 ini ya"], true],
+    ["a UID and game together", ["cek akun hsr ku dong 808791484"], true],
+    ["asking again after a UID", ["uid 808791484", "coba get player showcase"], true],
+    ["no UID yet", ["bisa lihat aku hsr ku?"], false],
+    ["a Discord id", ["akun 123456789012345678"], false],
+    ["a number with no account topic", ["nomorku 0812345678"], false],
+    ["small talk after a UID", ["uid 808791484", "makasih ya"], false],
+  ])("decides whether the showcase must be looked up: %s", (_, texts, expected) => {
+    const tool = createTools({}).find((t) => t.name === "get_player_showcase");
+    const turns = texts.map((text) => ({ role: "user", text: `from Alice: ${text}` }));
+    expect(tool.requiredFor(turns)).toBe(expected);
+  });
 });

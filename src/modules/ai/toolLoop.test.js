@@ -261,3 +261,27 @@ describe("tool loop progress hook", () => {
     expect(requests[1].toolRounds[0].results[0].output).toBe("echoed a");
   });
 });
+
+describe("tool loop forced Tool", () => {
+  const turns = [{ role: "user", text: "hi" }];
+  const forced = { ...echoTool, requiredFor: () => true };
+
+  it("forces the required Tool on the first call only", async () => {
+    const requests = [];
+    const replies = [call("a"), { text: "done" }];
+    const generate = async (request) => {
+      requests.push(request);
+      return replies.shift();
+    };
+    await createToolLoop({ generate, tools: [forced] })({ turns });
+    expect(requests.map((request) => request.toolChoice)).toEqual(["echo", undefined]);
+    expect(requests[0].toolDefs[0]).not.toHaveProperty("requiredFor");
+  });
+
+  it("logs when the model answers without the required Tool", async () => {
+    const logEvent = vi.fn();
+    const generate = async () => ({ text: "made up" });
+    await createToolLoop({ generate, tools: [forced], logEvent })({ turns, requestId: "r1" });
+    expect(logEvent).toHaveBeenCalledWith("ai_tool_skipped", { requestId: "r1", tool: "echo" });
+  });
+});

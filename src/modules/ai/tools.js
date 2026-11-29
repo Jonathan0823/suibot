@@ -16,6 +16,26 @@ export const TOOL_GUIDE = [
   "- These rules come before staying in character; keep the character's voice while following them.",
 ].join("\n");
 
+// A 9 or 10 digit number on its own: game UIDs, but not the much longer Discord ids.
+const UID_IN_TEXT = /(?<!\d)\d{9,10}(?!\d)/;
+const ACCOUNT_TOPIC = /\b(hsr|genshin|star ?rail|uid|showcase|akun|account)/i;
+const SHOWCASE_REQUEST = /\b(showcase|akun|account|profile?|profil)/i;
+
+/**
+ * Whether the newest member Turn is clearly a showcase lookup, so the model must call the Tool
+ * rather than answer from imagination: it gives a UID in a Conversation about game accounts, or
+ * asks about the account again after giving one.
+ */
+function asksForShowcase(turns) {
+  // Stored member Turns read "from <name>: <text>".
+  const texts = (turns ?? [])
+    .filter((turn) => turn.role === "user")
+    .map((turn) => turn.text.replace(/^from [^:]*: /, ""));
+  const latest = texts.at(-1) ?? "";
+  if (UID_IN_TEXT.test(latest)) return texts.some((text) => ACCOUNT_TOPIC.test(text));
+  return SHOWCASE_REQUEST.test(latest) && texts.some((text) => UID_IN_TEXT.test(text));
+}
+
 function formatJakartaTime(date) {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-CA", {
@@ -141,6 +161,7 @@ export function createTools({ search, getCodes, getPlayer, now = () => new Date(
     },
     {
       name: "get_player_showcase",
+      requiredFor: asksForShowcase,
       description:
         "Look up a Genshin Impact or Honkai Star Rail player profile and showcase characters (name, level, element, constellations or eidolons) by UID. Game enum: genshin = Genshin Impact, starrail = Honkai Star Rail. Call it every time the member asks about a player, even if an earlier reply already listed results. Use only a UID the member gave in this Conversation; if none was given, ask them for it. Never guess a UID, player stats, or characters.",
       parameters: {

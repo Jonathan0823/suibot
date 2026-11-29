@@ -77,9 +77,20 @@ export function createToolLoop({ generate, tools, logEvent = () => {} }) {
     // Conversation calibration is not inflated by Tool rounds.
     let baseUsage;
     const toolRounds = [];
+    // Prompt rules alone do not stop a model inventing a lookup, so the first call can force one.
+    const required = tools.find((tool) => tool.requiredFor?.(request.turns))?.name;
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const result = await generate({ ...request, toolDefs, toolRounds });
-      if (round === 0) baseUsage = result.usage;
+      const result = await generate({
+        ...request,
+        toolDefs,
+        toolRounds,
+        ...(round === 0 && required ? { toolChoice: required } : {}),
+      });
+      if (round === 0) {
+        baseUsage = result.usage;
+        if (required && !result.toolCalls?.some((call) => call.name === required))
+          logEvent("ai_tool_skipped", { requestId: request.requestId, tool: required });
+      }
       if (!result.toolCalls?.length) return { ...result, usage: baseUsage };
       const results = await Promise.all(result.toolCalls.map((call) => runTool(call, request)));
       toolRounds.push({ calls: result.toolCalls, results });
