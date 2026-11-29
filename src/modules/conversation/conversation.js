@@ -43,6 +43,7 @@ function summarizerPrompt(summary, turns) {
  * @param {Function} deps.generate provider routing generate()
  * @param {() => number} [deps.now] clock
  * @param {(event: string, details: object) => void} [deps.logEvent] structured event logger
+ * @param {number|(() => number|Promise<number>)} [deps.tokenBudget] resolved once per reply
  */
 export function createConversation({
   store,
@@ -57,6 +58,17 @@ export function createConversation({
   const queues = new Map();
   // Per Conversation: provider-reported tokens divided by our estimate, from the last reply.
   const calibration = new Map();
+
+  async function resolveBudget() {
+    try {
+      const value =
+        typeof cfg.tokenBudget === "function" ? await cfg.tokenBudget() : cfg.tokenBudget;
+      if (value > 0) return value;
+    } catch (error) {
+      logEvent("ai_token_budget_failed", { errorType: errorTypeOf(error) });
+    }
+    return DEFAULTS.tokenBudget;
+  }
 
   // One operation at a time per Conversation key; different keys run concurrently.
   function enqueue(key, operation) {
@@ -133,9 +145,9 @@ export function createConversation({
 
   // How many of the oldest Turns to fold: enough that the new Summary (reserved at its cap) plus
   // the remaining Turns fit in compactTo, never the last keepTurns where a boundary allows.
-  function foldCount(key, recent) {
+  function foldCount(key, recent, budget) {
     const maxFold = Math.max(0, recent.length - cfg.keepTurns);
-    const target = cfg.tokenBudget * cfg.compactTo;
+    const target = budget * cfg.compactTo;
     let wanted = 1;
     while (wanted < maxFold && measure(key, cfg.summaryTokens, recent.slice(wanted)) > target) {
       wanted++;
@@ -144,22 +156,26 @@ export function createConversation({
   }
 
   // Drops the oldest Turns (never the last keepTurns) until Summary plus Turns fit the budget.
-  function trimmedRecent(key, summary, recent) {
-    if (tokensOf(key, summary, recent) <= cfg.tokenBudget) return recent;
+  function trimmedRecent(key, summary, recent, budget) {
+    if (tokensOf(key, summary, recent) <= budget) return recent;
     const maxCut = Math.max(0, recent.length - cfg.keepTurns);
     let wanted = 1;
-    while (wanted < maxCut && tokensOf(key, summary, recent.slice(wanted)) > cfg.tokenBudget) {
+    while (wanted < maxCut && tokensOf(key, summary, recent.slice(wanted)) > budget) {
       wanted++;
     }
     return recent.slice(chooseCut(recent, wanted, maxCut));
   }
 
-  async function compactOnce(key, { requestId, commandName }) {
-    const record = await store.get(key);
-    if (!record) return;
+  async function compactOnce(key, { requestId, commandName }, budget) {
+    const stored = await store.get(key);
+    if (!stored) return;
+    const record = {
+      ...stored,
+      recent: stored.recent.map((turn) => normalizeTurn(turn, commandName)),
+    };
     const before = tokensOf(key, record.summary ?? "", record.recent);
-    if (before <= cfg.tokenBudget * cfg.compactAt) return;
-    const folded = foldCount(key, record.recent);
+    if (before <= budget * cfg.compactAt) return;
+    const folded = foldCount(key, record.recent, budget);
     if (folded === 0) return;
 
     let next = null;
@@ -181,7 +197,7 @@ export function createConversation({
       outcome = "summarized";
     } catch (error) {
       errorType = errorTypeOf(error);
-      if (before > cfg.tokenBudget) {
+      if (before > budget) {
         next = { ...record, recent: record.recent.slice(folded) };
         outcome = "trimmed";
       }
@@ -189,7 +205,7 @@ export function createConversation({
 
     let turnsFolded = next ? folded : 0;
     if (next) {
-      const kept = trimmedRecent(key, next.summary ?? "", next.recent);
+      const kept = trimmedRecent(key, next.summary ?? "", next.recent, budget);
       if (kept.length < next.recent.length) {
         turnsFolded += next.recent.length - kept.length;
         next = { ...next, recent: kept };
@@ -218,15 +234,16 @@ export function createConversation({
     });
   }
 
-  function compact(key, context) {
-    return enqueue(key, () => compactOnce(key, context)).catch((error) =>
-      logEvent("ai_compaction", {
-        requestId: context.requestId,
-        commandName: context.commandName,
-        outcome: "failed",
-        errorType: errorTypeOf(error),
-      }),
-    );
+  const logCompactionError = (context) => (error) =>
+    logEvent("ai_compaction", {
+      requestId: context.requestId,
+      commandName: context.commandName,
+      outcome: "failed",
+      errorType: errorTypeOf(error),
+    });
+
+  function compact(key, context, budget) {
+    return enqueue(key, () => compactOnce(key, context, budget)).catch(logCompactionError(context));
   }
 
   function reset(scope) {
@@ -245,7 +262,16 @@ export function createConversation({
     return enqueue(key, async () => {
       const at = now();
       sweepIfDue(at);
-      const conversation = await load(key, at, scope.commandName);
+      let conversation = await load(key, at, scope.commandName);
+      const budget = await resolveBudget();
+      const compaction = { requestId: context?.requestId, commandName: scope.commandName };
+
+      // An oversized request (say, after falling back to a smaller model) would fail, and
+      // Compaction otherwise only runs after a reply. Called directly: we hold this key's queue.
+      if (tokensOf(key, conversation.summary, conversation.recent) > budget) {
+        await compactOnce(key, compaction, budget).catch(logCompactionError(compaction));
+        conversation = await load(key, at, scope.commandName);
+      }
 
       const memberTurn = { role: "user", text: `from ${speaker}: ${userText}` };
       const sentTurns = [...conversation.recent, memberTurn];
@@ -268,11 +294,8 @@ export function createConversation({
         summary: conversation.summary,
         lastActive: at,
       });
-      if (tokensOf(key, conversation.summary, recent) > cfg.tokenBudget * cfg.compactAt) {
-        compact(key, {
-          requestId: context?.requestId,
-          commandName: scope.commandName,
-        });
+      if (tokensOf(key, conversation.summary, recent) > budget * cfg.compactAt) {
+        compact(key, compaction, budget);
       }
       return { kind: "reply", text: reply };
     });

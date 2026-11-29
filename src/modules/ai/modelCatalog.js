@@ -14,6 +14,14 @@ export function filterModelIds(ids, query, limit = MAX_SUGGESTIONS) {
   return [...free, ...rest].slice(0, limit);
 }
 
+const stripPrefix = (id) => String(id).replace(/^models\//, "");
+
+// The smallest of the sizes a listing reports, or null when it reports none.
+function smallestSize(...values) {
+  const sizes = values.filter((value) => Number.isFinite(value) && value > 0);
+  return sizes.length ? Math.min(...sizes) : null;
+}
+
 function getModelsUrl(baseUrl) {
   const url = new URL(baseUrl);
   if (!/^https?:$/.test(url.protocol)) throw new Error("unsupported protocol");
@@ -43,14 +51,17 @@ export function createModelCatalog({
 
   async function fetchGemini(apiKey) {
     const pager = await geminiClientFactory(apiKey).models.list();
-    const ids = [];
+    const models = [];
     for await (const model of pager) {
       const actions = model.supportedActions || model.supportedGenerationMethods || [];
       if (actions.includes("generateContent") && model.name) {
-        ids.push(model.name.replace(/^models\//, ""));
+        models.push({
+          id: stripPrefix(model.name),
+          contextTokens: smallestSize(model.inputTokenLimit),
+        });
       }
     }
-    return ids;
+    return models;
   }
 
   async function fetchOpenAiCompatible({ baseUrl, apiKey }) {
@@ -60,22 +71,35 @@ export function createModelCatalog({
     });
     if (!response.ok) throw new Error("model list request failed");
     const body = await response.json();
-    return (body?.data || []).map((m) => m?.id).filter((id) => typeof id === "string" && id);
+    return (body?.data || [])
+      .filter((m) => typeof m?.id === "string" && m.id)
+      .map((m) => ({
+        id: m.id,
+        contextTokens: smallestSize(
+          m.context_length,
+          m.top_provider?.context_length,
+          m.max_model_len,
+        ),
+      }));
   }
 
-  function peek(provider) {
+  function cachedEntry(provider) {
     const entry = cache.get(cacheKeyFor(provider));
     if (!entry) return null;
     if (now() - entry.at >= ttlMs) {
       cache.delete(cacheKeyFor(provider));
       return null;
     }
-    return entry.ids;
+    return entry;
   }
 
-  async function listModels(provider) {
-    const cached = peek(provider);
-    if (cached) return cached;
+  function peek(provider) {
+    return cachedEntry(provider)?.models.map((m) => m.id) ?? null;
+  }
+
+  async function loadModels(provider) {
+    const cached = cachedEntry(provider);
+    if (cached) return cached.models;
     try {
       const work =
         provider.type === PROVIDER_TYPES.GEMINI
@@ -85,16 +109,27 @@ export function createModelCatalog({
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
       });
-      const ids = await Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+      const models = await Promise.race([work, timeout]).finally(() => clearTimeout(timer));
       work.catch(() => {});
-      cache.set(cacheKeyFor(provider), { ids, at: now() });
-      return ids;
+      cache.set(cacheKeyFor(provider), { models, at: now() });
+      return models;
     } catch {
       return null;
     }
   }
 
-  return { listModels, peek };
+  async function listModels(provider) {
+    return (await loadModels(provider))?.map((m) => m.id) ?? null;
+  }
+
+  // null means unknown: the listing failed, lacks the model, or reports no size for it.
+  async function getContextTokens(provider, model) {
+    const wanted = stripPrefix(model);
+    const models = await loadModels(provider);
+    return models?.find((m) => stripPrefix(m.id) === wanted)?.contextTokens ?? null;
+  }
+
+  return { listModels, peek, getContextTokens };
 }
 
 export const modelCatalog = createModelCatalog();

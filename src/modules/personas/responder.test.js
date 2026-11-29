@@ -38,6 +38,21 @@ describe("createPersonaResponder", () => {
     expect(record.recent.map((turn) => turn.role)).toEqual(["user", "model"]);
   });
 
+  it("passes a budget resolver through to the Conversation", async () => {
+    let resolved = 0;
+    const responder = createPersonaResponder({
+      store: createMemoryStore(),
+      generate: async () => ({ text: "ok" }),
+      logEvent: () => {},
+      tokenBudget: async () => {
+        resolved++;
+        return 8000;
+      },
+    });
+    await responder.reply(makeMessage(), persona, ["hi"]);
+    expect(resolved).toBe(1);
+  });
+
   it("reports a failure to the channel", async () => {
     const generate = async () => {
       throw new Error("boom");
