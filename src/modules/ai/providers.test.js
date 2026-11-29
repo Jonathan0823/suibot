@@ -796,3 +796,42 @@ describe("AI failure alerts", () => {
     expect(alert.mock.calls[0][1]).toContain("none configured");
   });
 });
+
+describe("forced Tool", () => {
+  const toolDefs = [{ name: "look", description: "d", parameters: { type: "object" } }];
+  const request = {
+    systemInstruction: "s",
+    turns: [{ role: "user", text: "hi" }],
+    toolDefs,
+    toolChoice: "look",
+    apiKey: "k",
+  };
+  const ok = { ok: true, json: async () => ({ choices: [{ message: { content: "hello" } }] }) };
+
+  it("sends tool_choice, and retries without it when the model rejects it", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 400 })
+      .mockResolvedValue(ok);
+    const result = await generateWithOpenAiCompatible(openAiProvider("test"), {
+      ...request,
+      fetchImpl,
+    });
+    const bodies = fetchImpl.mock.calls.map(([, init]) => JSON.parse(init.body));
+    expect(result.text).toBe("hello");
+    expect(bodies[0].tool_choice).toEqual({ type: "function", function: { name: "look" } });
+    expect(bodies[1]).not.toHaveProperty("tool_choice");
+    expect(bodies[1].tools).toHaveLength(1);
+  });
+
+  it("restricts Gemini to calling that Tool", async () => {
+    const generateContent = vi.fn().mockResolvedValue({ text: "hello" });
+    await generateWithGemini(
+      { model: "m" },
+      { ...request, geminiClientFactory: () => ({ models: { generateContent } }) },
+    );
+    expect(generateContent.mock.calls[0][0].config.toolConfig).toEqual({
+      functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["look"] },
+    });
+  });
+});

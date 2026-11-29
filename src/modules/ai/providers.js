@@ -171,7 +171,7 @@ function geminiToolContents(toolRounds) {
 
 export async function generateWithOpenAiCompatible(
   provider,
-  { systemInstruction, turns, toolDefs, toolRounds, apiKey, fetchImpl = fetch },
+  { systemInstruction, turns, toolDefs, toolRounds, toolChoice, apiKey, fetchImpl = fetch },
 ) {
   const url = getChatCompletionsUrl(provider.baseUrl);
   let response;
@@ -205,6 +205,9 @@ export async function generateWithOpenAiCompatible(
               })),
             }
           : {}),
+        ...(toolChoice
+          ? { tool_choice: { type: "function", function: { name: toolChoice } } }
+          : {}),
       }),
       signal: getTimeoutSignal(),
     });
@@ -216,6 +219,17 @@ export async function generateWithOpenAiCompatible(
     });
   }
 
+  // Some models and routes reject a forced Tool: ask again and let the model choose.
+  if (toolChoice && [400, 404, 422].includes(response.status)) {
+    return generateWithOpenAiCompatible(provider, {
+      systemInstruction,
+      turns,
+      toolDefs,
+      toolRounds,
+      apiKey,
+      fetchImpl,
+    });
+  }
   if (!response.ok) throw errorForStatus(response.status);
 
   let data;
@@ -258,6 +272,7 @@ export async function generateWithGemini(
     googleSearch = true,
     toolDefs,
     toolRounds,
+    toolChoice,
     apiKey,
     geminiClientFactory = (key) => new GoogleGenAI({ apiKey: key }),
   },
@@ -278,6 +293,13 @@ export async function generateWithGemini(
       ],
       config: {
         systemInstruction,
+        ...(toolChoice
+          ? {
+              toolConfig: {
+                functionCallingConfig: { mode: "ANY", allowedFunctionNames: [toolChoice] },
+              },
+            }
+          : {}),
         // Gemini rejects built-in googleSearch combined with function calling.
         ...(toolDefs?.length
           ? {
