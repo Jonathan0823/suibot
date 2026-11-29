@@ -211,3 +211,53 @@ describe("tool loop", () => {
     ]);
   });
 });
+
+describe("tool loop progress hook", () => {
+  const turns = [{ role: "user", text: "hi" }];
+
+  it("tells onToolStart the Tool name and calls done() when the Tool ends", async () => {
+    const events = [];
+    const tool = { ...echoTool, run: async () => void events.push("run") };
+    const replies = [call("a"), { text: "done" }];
+    const loop = createToolLoop({ generate: async () => replies.shift(), tools: [tool] });
+
+    await loop({
+      turns,
+      onToolStart: (name) => {
+        events.push(`start ${name}`);
+        return () => events.push("done");
+      },
+    });
+
+    expect(events).toEqual(["start echo", "run", "done"]);
+  });
+
+  it.each([
+    [
+      "throws",
+      () => {
+        throw new Error("ui");
+      },
+    ],
+    ["rejects", async () => Promise.reject(new Error("ui"))],
+    [
+      "returns a throwing done()",
+      () => () => {
+        throw new Error("ui");
+      },
+    ],
+    ["returns a rejecting done()", () => async () => Promise.reject(new Error("ui"))],
+  ])("keeps the Tool result when onToolStart %s", async (_, onToolStart) => {
+    const requests = [];
+    const replies = [call("a"), { text: "done" }];
+    const generate = async (request) => {
+      requests.push(request);
+      return replies.shift();
+    };
+    const loop = createToolLoop({ generate, tools: [echoTool] });
+
+    await loop({ turns, onToolStart });
+
+    expect(requests[1].toolRounds[0].results[0].output).toBe("echoed a");
+  });
+});

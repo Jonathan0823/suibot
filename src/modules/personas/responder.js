@@ -3,6 +3,7 @@ import { createRequestId, logAiEvent } from "../ai/observability.js";
 import { createConversation } from "../conversation/conversation.js";
 import splitMessage from "../../utils/splitMessage.js";
 import getUserName from "./getUserName.js";
+import { createProgress, sendToChannel } from "./progress.js";
 
 /**
  * Persona responder: turns a Discord message into a Conversation Turn and sends the split reply.
@@ -84,6 +85,9 @@ export function createPersonaResponder({
   async function reply(message, persona, args) {
     const requestId = newRequestId();
     const commandName = persona.personaId;
+    const text = args.join(" ");
+    // A reset is immediate: no typing indicator, status message or reply threading.
+    const progress = text.toLowerCase() === "reset" ? null : createProgress(message);
 
     try {
       const result = await (await getConversation()).respond({
@@ -94,19 +98,17 @@ export function createPersonaResponder({
           commandName,
         },
         speaker: resolveName(message),
-        text: args.join(" "),
+        text,
         persona: persona.instruction,
-        context: { requestId, commandName },
+        context: { requestId, commandName, onToolStart: progress?.onToolStart },
       });
 
       if (result.kind === "reset") {
-        await message.channel.send("Chat history has been reset.");
+        await sendToChannel(message, "Chat history has been reset.");
         return;
       }
 
-      for (const part of splitMessage(result.text)) {
-        await message.channel.send(part);
-      }
+      await progress.deliver(splitMessage(result.text));
     } catch (error) {
       logEvent("ai_generation_failed", {
         requestId,
@@ -114,7 +116,11 @@ export function createPersonaResponder({
         errorType: error?.name || "unknown",
         attempts: error?.attempts?.length || 0,
       });
-      await message.channel.send("Sorry, something went wrong with the AI generation.");
+      const apology = "Sorry, something went wrong with the AI generation.";
+      if (progress) await progress.fail(apology);
+      else await sendToChannel(message, apology);
+    } finally {
+      progress?.stop();
     }
   }
 
