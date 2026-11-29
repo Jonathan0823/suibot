@@ -20,7 +20,11 @@ openssl rand -base64 32
 
 ## Conversation size
 
-`CONVERSATION_TOKEN_BUDGET` (optional, default 8000) is the global token budget for a Conversation's Summary plus recent Turns. Compaction starts at about 80% of it and folds the oldest Turns into the Summary until about 40% is left. Keep it within the smallest context window of any configured model, because provider fallback can switch models mid-Conversation. See ADR-0003.
+The token budget for a Conversation's Summary plus recent Turns is derived from the enabled providers: 60% of the smallest model context size, capped at `CONVERSATION_TOKEN_CEILING` (default 32000). It is resolved on each reply, so enabling or disabling a provider takes effect without a restart. Sizes come from the provider's model list: Gemini `inputTokenLimit`; OpenRouter and other OpenAI-compatible endpoints `context_length`, `top_provider.context_length` or `max_model_len` (the smallest present).
+
+`CONVERSATION_TOKEN_BUDGET` (optional, default 8000) is the fallback. If any enabled model's size is unknown, the budget is the smaller of the fallback and the result for the smallest known model. The last known size of each model is kept in memory, so a failed lookup does not shrink the budget; failed lookups are retried in the background.
+
+Compaction starts at about 80% of the budget and folds the oldest Turns into the Summary until about 40% is left. A stored Conversation already over the whole budget is compacted before the reply is generated. See ADR-0003.
 
 ## Commands
 
