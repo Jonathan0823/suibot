@@ -8,9 +8,10 @@ describe("progress", () => {
   });
 
   it("sends a fallback text when there are no parts", async () => {
-    const message = { reply: vi.fn(), channel: { sendTyping: vi.fn(), send: vi.fn() } };
+    const edit = vi.fn(async () => {});
+    const message = { reply: vi.fn(async () => ({ edit })), channel: { send: vi.fn() } };
     await createProgress(message).deliver([]);
-    expect(message.reply).toHaveBeenCalledTimes(1);
-    expect(message.reply.mock.calls[0][0].content).toBeTruthy();
+    expect(edit).toHaveBeenCalledTimes(1);
+    expect(edit.mock.calls[0][0].content).toBeTruthy();
   });
 });

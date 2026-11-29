@@ -86,7 +86,7 @@ export function createPersonaResponder({
     const requestId = newRequestId();
     const commandName = persona.personaId;
     const text = args.join(" ");
-    // A reset is immediate: no typing indicator, status message or reply threading.
+    // A reset is immediate: no status message or reply threading.
     const progress = text.toLowerCase() === "reset" ? null : createProgress(message);
 
     try {
@@ -119,8 +119,6 @@ export function createPersonaResponder({
       const apology = "Sorry, something went wrong with the AI generation.";
       if (progress) await progress.fail(apology);
       else await sendToChannel(message, apology);
-    } finally {
-      progress?.stop();
     }
   }
 

@@ -225,11 +225,11 @@ describe("tool loop progress hook", () => {
       turns,
       onToolStart: (name) => {
         events.push(`start ${name}`);
-        return () => events.push("done");
+        return (ok) => events.push(`done ${ok}`);
       },
     });
 
-    expect(events).toEqual(["start echo", "run", "done"]);
+    expect(events).toEqual(["start echo", "run", "done true"]);
   });
 
   it.each([

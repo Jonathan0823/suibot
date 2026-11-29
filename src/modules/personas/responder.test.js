@@ -74,7 +74,7 @@ describe("reply progress and delivery", () => {
 
   const NO_PINGS = { parse: [], repliedUser: false };
   const ERROR_TEXT = "Sorry, something went wrong with the AI generation.";
-  const GENERIC = "Still working on it...";
+  const THINKING = "-# 💭 Thinking...";
   const longText = `${"a".repeat(1500)}\n${"b".repeat(1500)}`;
 
   // Records everything the member would see, in order.
@@ -101,7 +101,6 @@ describe("reply progress and delivery", () => {
         };
       }),
       channel: {
-        sendTyping: vi.fn(async () => {}),
         send: async (payload) => {
           if (sendFailsOn?.(payload.content)) throw new Error("send failed");
           record("send", payload);
@@ -131,20 +130,22 @@ describe("reply progress and delivery", () => {
 
   const wait = (ms) => vi.advanceTimersByTimeAsync(ms);
 
-  it("replies with the first part and sends the rest to the channel, pinging nobody", async () => {
+  it("posts a thinking status at once and edits it into the answer", async () => {
     const { message, ops, options } = discord();
     const { model, done } = start(message);
     await wait(0);
+    expect(ops).toEqual([["reply", THINKING]]);
     model.answer(longText);
     await done;
 
     expect(ops).toEqual([
-      ["reply", "a".repeat(1500)],
+      ["reply", THINKING],
+      ["edit", "a".repeat(1500)],
       ["send", "b".repeat(1500)],
     ]);
     expect(options[0]).toMatchObject({ failIfNotExists: false, allowedMentions: NO_PINGS });
-    expect(options[1].allowedMentions).toEqual(NO_PINGS);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(options.every((o) => o.allowedMentions.repliedUser === false)).toBe(true);
+    expect(options.every((o) => o.allowedMentions.parse.length === 0)).toBe(true);
   });
 
   it("sends to the channel when the reply fails", async () => {
@@ -156,115 +157,80 @@ describe("reply progress and delivery", () => {
     expect(ops).toEqual([["send", "yo"]]);
   });
 
-  it.each(["success", "error"])("keeps typing every 8s and stops on %s", async (outcome) => {
-    const { message } = discord();
-    const { model, done } = start(message);
-    await wait(0);
-    expect(message.channel.sendTyping).toHaveBeenCalledTimes(1);
-    await wait(16000);
-    expect(message.channel.sendTyping).toHaveBeenCalledTimes(3);
-    if (outcome === "success") model.answer("yo");
-    else model.fail();
-    await done;
-    await wait(30000);
-    expect(message.channel.sendTyping).toHaveBeenCalledTimes(3);
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it.each([
-    ["rejects", async () => Promise.reject(new Error("no permission"))],
-    [
-      "throws",
-      () => {
-        throw new Error("no permission");
-      },
-    ],
-    ["is missing", undefined],
-  ])("still replies when sendTyping %s", async (_, sendTyping) => {
-    const { message, ops } = discord();
-    message.channel.sendTyping = sendTyping;
-    const { model, done } = start(message);
-    await wait(0);
-    model.answer("yo");
-    await done;
-    expect(ops).toEqual([["reply", "yo"]]);
-  });
-
-  it("does not type or post a status for reset", async () => {
+  it("does not post a status for reset", async () => {
     const { message, ops, options } = discord();
     const { done } = start(message, ["Reset"]);
     await done;
-    expect(message.channel.sendTyping).not.toHaveBeenCalled();
     expect(ops).toEqual([["send", "Chat history has been reset."]]);
     expect(options[0].allowedMentions).toEqual(NO_PINGS);
   });
 
-  it("posts one generic status after 8s and edits it into the answer", async () => {
-    const { message, ops, options } = discord();
-    const { model, done } = start(message);
-    await wait(7999);
-    expect(ops).toEqual([]);
-    await wait(1);
-    expect(ops).toEqual([["reply", GENERIC]]);
-    model.request.onToolStart("web_search");
-    await wait(5000);
-    model.answer(longText);
-    await done;
-    expect(ops).toEqual([
-      ["reply", GENERIC],
-      ["edit", "a".repeat(1500)],
-      ["send", "b".repeat(1500)],
-    ]);
-    expect(options.every((o) => o.allowedMentions.repliedUser === false)).toBe(true);
-    expect(options.every((o) => o.allowedMentions.parse.length === 0)).toBe(true);
-  });
-
   it.each([
-    ["web_search", "Searching the web..."],
-    ["get_current_time", "Checking the time..."],
-    ["get_redeem_codes", "Checking codes..."],
-    ["get_player_showcase", "Looking up the player..."],
-    ["something_else", GENERIC],
-  ])("posts a status when %s is still running after 3s", async (tool, text) => {
+    ["web_search", "-# 🔧 Searching the web...", "web search"],
+    ["get_current_time", "-# 🔧 Checking the time...", "clock"],
+    ["get_redeem_codes", "-# 🔧 Checking codes...", "redeem codes"],
+    ["get_player_showcase", "-# 🔧 Looking up the player...", "player showcase"],
+    ["something_else", "-# 🔧 Using a tool...", "unknown tool"],
+  ])("shows %s while it runs and names it under the answer", async (tool, text, label) => {
     const { message, ops } = discord();
     const { model, done } = start(message);
     await wait(0);
     const toolDone = model.request.onToolStart(tool);
-    await wait(2999);
-    expect(ops).toEqual([]);
-    await wait(1);
-    expect(ops).toEqual([["reply", text]]);
-    toolDone();
-    await wait(10000);
+    await wait(0);
+    toolDone(true);
+    await wait(0);
     model.answer("yo");
     await done;
     expect(ops).toEqual([
-      ["reply", text],
-      ["edit", "yo"],
+      ["reply", THINKING],
+      ["edit", text],
+      ["edit", THINKING],
+      ["edit", `yo\n-# 🔧 ${label} ✓`],
     ]);
   });
 
-  it("posts no status for a Tool that finishes in time", async () => {
+  it("keeps showing a Tool that is still running and marks a failed one", async () => {
+    const { message, ops } = discord({ replyDelayMs: 1000 });
+    const { model, done } = start(message);
+    await wait(0);
+    const searchDone = model.request.onToolStart("web_search");
+    const playerDone = model.request.onToolStart("get_player_showcase");
+    playerDone(false);
+    searchDone(true);
+    model.answer("yo");
+    await wait(1000);
+    await done;
+    expect(ops).toEqual([
+      ["reply", THINKING],
+      ["edit", "-# 🔧 Searching the web..."],
+      ["edit", "-# 🔧 Looking up the player..."],
+      ["edit", "-# 🔧 Searching the web..."],
+      ["edit", THINKING],
+      ["edit", "yo\n-# 🔧 web search ✓ · player showcase ✗ failed"],
+    ]);
+  });
+
+  it("sends the footer on its own when the answer leaves no room for it", async () => {
     const { message, ops } = discord();
     const { model, done } = start(message);
     await wait(0);
-    const toolDone = model.request.onToolStart("web_search");
-    await wait(2000);
-    toolDone();
-    await wait(2000);
-    model.answer("yo");
+    model.request.onToolStart("web_search")(true);
+    model.answer("a".repeat(2000));
     await done;
-    expect(ops).toEqual([["reply", "yo"]]);
+    expect(ops.slice(-2)).toEqual([
+      ["edit", "a".repeat(2000)],
+      ["send", "-# 🔧 web search ✓"],
+    ]);
   });
 
   it("edits the status into the error text", async () => {
     const { message, ops } = discord();
     const { model, done } = start(message);
-    await wait(8000);
+    await wait(0);
     model.fail();
     await done;
     expect(ops).toEqual([
-      ["reply", GENERIC],
+      ["reply", THINKING],
       ["edit", ERROR_TEXT],
     ]);
   });
@@ -272,11 +238,11 @@ describe("reply progress and delivery", () => {
   it("sends to the channel when editing the status fails", async () => {
     const { message, ops } = discord({ editFails: true });
     const { model, done } = start(message);
-    await wait(8000);
+    await wait(0);
     model.answer("yo");
     await done;
     expect(ops).toEqual([
-      ["reply", GENERIC],
+      ["reply", THINKING],
       ["send", "yo"],
     ]);
   });
@@ -284,12 +250,12 @@ describe("reply progress and delivery", () => {
   it("waits for a status still being sent before delivering the answer", async () => {
     const { message, ops } = discord({ replyDelayMs: 1000 });
     const { model, done } = start(message);
-    await wait(8000);
+    await wait(0);
     model.answer("yo");
     await wait(1000);
     await done;
     expect(ops).toEqual([
-      ["reply", GENERIC],
+      ["reply", THINKING],
       ["edit", "yo"],
     ]);
   });
@@ -297,11 +263,11 @@ describe("reply progress and delivery", () => {
   it("does not overwrite the delivered first part when a later part fails", async () => {
     const { message, ops } = discord({ sendFailsOn: (content) => content.startsWith("b") });
     const { model, done } = start(message);
-    await wait(8000);
+    await wait(0);
     model.answer(longText);
     await done;
     expect(ops).toEqual([
-      ["reply", GENERIC],
+      ["reply", THINKING],
       ["edit", "a".repeat(1500)],
       ["send", ERROR_TEXT],
     ]);
