@@ -16,7 +16,7 @@ import { createProgress, sendToChannel } from "./progress.js";
  * @param {object} [deps.providers] provider service ({ generate, search }) for the default generate
  * @param {object} [deps.tools] tools for the default tool loop
  * @param {Function} [deps.logEvent] structured event logger
- * @param {number} [deps.tokenBudget] Conversation token budget
+ * @param {number|Function} [deps.tokenBudget] Conversation token budget, or a resolver for it
  */
 export function createPersonaResponder({
   conversation,
@@ -69,7 +69,7 @@ export function createPersonaResponder({
       store: convStore,
       generate: gen,
       logEvent,
-      ...(tokenBudget > 0 ? { tokenBudget } : {}),
+      ...(typeof tokenBudget === "function" || tokenBudget > 0 ? { tokenBudget } : {}),
     });
   }
 
@@ -143,6 +143,7 @@ export async function createDefaultPersonaResponder() {
     import("../ai/discordAlert.js"),
   ]);
   const { createTools } = await import("../ai/tools.js");
+  const { createContextBudget } = await import("../ai/contextBudget.js");
   const providers = createAiProviderService({ logEvent: logAiEvent, alert: sendOperationsAlert });
   return createPersonaResponder({
     prisma,
@@ -152,6 +153,6 @@ export async function createDefaultPersonaResponder() {
       getCodes: (game) => redeemCodes.getActiveCodes(game),
       getPlayer: (game, uid) => getEnkaService().getPlayer(game, uid),
     }),
-    tokenBudget: Number(process.env.CONVERSATION_TOKEN_BUDGET),
+    tokenBudget: createContextBudget(),
   });
 }

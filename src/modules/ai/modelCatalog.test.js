@@ -84,3 +84,49 @@ describe("model catalog", () => {
     expect(await thrown.listModels({ ...p, baseUrl: "not a url" })).toBeNull();
   });
 });
+
+describe("model catalog context sizes", () => {
+  const openai = { type: "openai-compatible", baseUrl: "https://example.test/v1", apiKey: "k" };
+
+  it("reads Gemini inputTokenLimit, tolerating a models/ prefix", async () => {
+    const catalog = createModelCatalog({
+      geminiClientFactory: () =>
+        geminiClient([
+          {
+            name: "models/gemini-x",
+            supportedActions: ["generateContent"],
+            inputTokenLimit: 1048576,
+          },
+        ]),
+    });
+    const listing = { type: "gemini", apiKey: "k" };
+    expect(await catalog.getContextTokens(listing, "gemini-x")).toBe(1048576);
+    expect(await catalog.getContextTokens(listing, "models/gemini-x")).toBe(1048576);
+  });
+
+  it("takes the smallest OpenRouter size, reads max_model_len, and treats the rest as unknown", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        data: [
+          { id: "a", context_length: 131072, top_provider: { context_length: 32768 } },
+          { id: "b", context_length: 65536, top_provider: { context_length: null } },
+          { id: "c", max_model_len: 4096 },
+          { id: "d" },
+        ],
+      }),
+    );
+    const catalog = createModelCatalog({ fetchImpl });
+    const sizes = [];
+    for (const model of ["a", "b", "c", "d", "missing"]) {
+      sizes.push(await catalog.getContextTokens(openai, model));
+    }
+    expect(sizes).toEqual([32768, 65536, 4096, null, null]);
+    expect(catalog.peek(openai)).toEqual(["a", "b", "c", "d"]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns null when the listing fails", async () => {
+    const catalog = createModelCatalog({ fetchImpl: async () => jsonResponse({}, false) });
+    expect(await catalog.getContextTokens(openai, "a")).toBeNull();
+  });
+});
