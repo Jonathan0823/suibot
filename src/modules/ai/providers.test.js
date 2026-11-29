@@ -835,3 +835,90 @@ describe("forced Tool", () => {
     });
   });
 });
+
+describe("thinking level", () => {
+  const base = { systemInstruction: "s", turns: [{ role: "user", text: "hi" }], apiKey: "k" };
+  const ok = (message = { content: "hello" }) => ({
+    ok: true,
+    json: async () => ({ choices: [{ message }] }),
+  });
+  const bodiesOf = (fetchImpl) => fetchImpl.mock.calls.map(([, init]) => JSON.parse(init.body));
+  const openRouter = {
+    ...openAiProvider("test"),
+    baseUrl: "https://openrouter.ai/api/v1",
+    thinking: "medium",
+  };
+
+  it.each([
+    ["OpenRouter", openRouter, { reasoning: { effort: "medium" } }],
+    ["others", { ...openAiProvider("test"), thinking: "high" }, { reasoning_effort: "high" }],
+  ])("sends it in the endpoint's own shape: %s", async (_, provider, expected) => {
+    const fetchImpl = vi.fn().mockResolvedValue(ok());
+    await generateWithOpenAiCompatible(provider, { ...base, fetchImpl });
+    expect(bodiesOf(fetchImpl)[0]).toMatchObject(expected);
+  });
+
+  it("sends nothing for default", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(ok());
+    const provider = { ...openAiProvider("test"), thinking: "default" };
+    await generateWithOpenAiCompatible(provider, { ...base, fetchImpl });
+    expect(bodiesOf(fetchImpl)[0]).not.toHaveProperty("reasoning_effort");
+  });
+
+  it("drops thinking before the forced Tool, and says so", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 400 })
+      .mockResolvedValue(ok());
+    const result = await generateWithOpenAiCompatible(openRouter, {
+      ...base,
+      toolChoice: "look",
+      fetchImpl,
+    });
+    const [, retry] = bodiesOf(fetchImpl);
+    expect(retry).not.toHaveProperty("reasoning");
+    expect(retry.tool_choice).toBeDefined();
+    expect(result.thinkingRejected).toBe(true);
+  });
+
+  it("returns OpenRouter reasoning details with the Tool results", async () => {
+    const details = [{ type: "reasoning.encrypted", data: "x" }];
+    const withCall = ok({
+      content: null,
+      reasoning_details: details,
+      tool_calls: [{ id: "a", function: { name: "look", arguments: "{}" } }],
+    });
+    const fetchImpl = vi.fn().mockResolvedValueOnce(withCall).mockResolvedValue(ok());
+    const first = await generateWithOpenAiCompatible(openRouter, { ...base, fetchImpl });
+    const toolRounds = [
+      { calls: first.toolCalls, results: [{ id: "a", name: "look", output: "o" }] },
+    ];
+    await generateWithOpenAiCompatible(openRouter, { ...base, toolRounds, fetchImpl });
+    expect(bodiesOf(fetchImpl)[1].messages.at(-2).reasoning_details).toEqual(details);
+  });
+
+  const gemini = (model, generateContent) =>
+    generateWithGemini(
+      { model, thinking: "medium" },
+      { ...base, geminiClientFactory: () => ({ models: { generateContent } }) },
+    );
+
+  it.each([
+    ["gemini-2.5-flash", { thinkingBudget: 8192 }],
+    ["gemini-3-flash-preview", { thinkingLevel: "MEDIUM" }],
+  ])("configures Gemini model %s", async (model, expected) => {
+    const generateContent = vi.fn().mockResolvedValue({ text: "hello" });
+    await gemini(model, generateContent);
+    expect(generateContent.mock.calls[0][0].config.thinkingConfig).toEqual(expected);
+  });
+
+  it("asks Gemini again without thinking when it is rejected", async () => {
+    const generateContent = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("bad"), { status: 400 }))
+      .mockResolvedValue({ text: "hello" });
+    const result = await gemini("gemini-x", generateContent);
+    expect(generateContent.mock.calls[1][0].config).not.toHaveProperty("thinkingConfig");
+    expect(result).toMatchObject({ text: "hello", thinkingRejected: true });
+  });
+});

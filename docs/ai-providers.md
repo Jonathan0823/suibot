@@ -31,7 +31,7 @@ Compaction starts at about 80% of the budget and folds the oldest Turns into the
 All subcommands are restricted to `AI_ADMIN_USER_IDS` and reply ephemerally.
 
 - `/ai-provider add` creates a Gemini or OpenAI-compatible provider.
-- `/ai-provider update` changes its model, endpoint, priority, or encrypted key.
+- `/ai-provider update` changes its model, endpoint, priority, thinking level, or encrypted key.
 - `/ai-provider list` shows priority, type, model, enabled state, and credential presence only.
 - `/ai-provider enable` and `/ai-provider disable` control fallback eligibility.
 - `/ai-provider remove` deletes a provider and its encrypted key.
@@ -39,6 +39,12 @@ All subcommands are restricted to `AI_ADMIN_USER_IDS` and reply ephemerally.
 - `/ai-provider set-log-channel` configures the channel for all-provider failure alerts.
 
 The `model` option of `add` and `update` has autocomplete. It suggests up to 25 model ids from the provider's own list, matched case-insensitively anywhere in the id, with `:free` models first. Gemini uses `models.list` (only `generateContent` models, without the `models/` prefix). OpenAI-compatible providers use `GET {base URL}/models`. `update` uses the stored provider; `add` uses the `type`, `base-url` and `api-key` already entered (Gemini uses `API_KEY`). Lists are cached about 10 minutes per provider. A failed or slow fetch yields no suggestions, and non-admins get none. Free text is still accepted; if the id is not in a list that was fetched, the reply warns but saves anyway. Keys and upstream errors are never shown or logged.
+
+## Thinking level
+
+`add` and `update` take a `thinking` option: `low`, `medium` (the default, also for providers that existed before the option), `high`, or `default`, which sends nothing and leaves it to the model. Gemini 2.5 models get a token budget and other Gemini models a thinking level; OpenRouter gets `reasoning.effort` and other OpenAI-compatible endpoints `reasoning_effort`. A model that rejects the setting is asked again without it: `ai_request` logs and `/ai-provider test` then show `rejected`. Higher levels make replies slower and cost more.
+
+The column comes from a migration: run `npx prisma migrate deploy` before starting a version that has it.
 
 Lower priority numbers are tried first. OpenAI-compatible providers use the standard non-streaming `/chat/completions` endpoint. Their base URL may point to a hosted service or a local HTTP endpoint.
 

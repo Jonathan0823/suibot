@@ -89,6 +89,7 @@ model AiProvider {
   type             String // gemini or openai-compatible
   model            String
   baseUrl          String?
+  thinking         String   @default("medium") // low, medium, high, or default (send nothing)
   apiKeyCiphertext String?  @db.Text
   apiKeyIv         String?
   apiKeyAuthTag    String?

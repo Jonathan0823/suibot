@@ -9,6 +9,7 @@ const LOG_FIELDS = new Set([
   "commandName",
   "provider",
   "model",
+  "thinking",
   "status",
   "durationMs",
   "attempt",

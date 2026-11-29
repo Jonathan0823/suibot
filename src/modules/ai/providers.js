@@ -5,6 +5,21 @@ import { getProviderApiKey, loadAiConfig, PROVIDER_TYPES } from "./config.js";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 
+// Gemini 2.5 takes a token budget; later models take a level.
+const GEMINI_25_BUDGETS = { low: 1024, medium: 8192, high: 24576 };
+
+// The provider's thinking level, or undefined when the model should decide.
+const thinkingOf = (provider) =>
+  provider.thinking && provider.thinking !== "default" ? provider.thinking : undefined;
+
+const isOpenRouter = (url) => new URL(url).hostname.endsWith("openrouter.ai");
+
+function geminiThinkingConfig(model, level) {
+  return /gemini-2\.5/.test(model)
+    ? { thinkingBudget: GEMINI_25_BUDGETS[level] }
+    : { thinkingLevel: level.toUpperCase() };
+}
+
 function safeLabel(value, fallback = "unknown") {
   return String(value || fallback)
     .replace(/[\r\n`]/g, "")
@@ -128,11 +143,15 @@ function parseJsonObject(text) {
 }
 
 // Tool rounds of one reply, as OpenAI-compatible messages.
-function openAiToolMessages(toolRounds) {
+function openAiToolMessages(toolRounds, { withReasoning = false } = {}) {
   return (toolRounds ?? []).flatMap((round) => [
     {
       role: "assistant",
       content: null,
+      // OpenRouter needs a thinking model's reasoning returned with its Tool calls.
+      ...(withReasoning && round.calls[0]?.reasoningDetails
+        ? { reasoning_details: round.calls[0].reasoningDetails }
+        : {}),
       tool_calls: round.calls.map((call) => ({
         id: call.id,
         type: "function",
@@ -169,11 +188,20 @@ function geminiToolContents(toolRounds) {
   ]);
 }
 
-export async function generateWithOpenAiCompatible(
-  provider,
-  { systemInstruction, turns, toolDefs, toolRounds, toolChoice, apiKey, fetchImpl = fetch },
-) {
+export async function generateWithOpenAiCompatible(provider, request) {
+  const {
+    systemInstruction,
+    turns,
+    toolDefs,
+    toolRounds,
+    toolChoice,
+    skipThinking,
+    apiKey,
+    fetchImpl = fetch,
+  } = request;
   const url = getChatCompletionsUrl(provider.baseUrl);
+  const openRouter = isOpenRouter(url);
+  const thinking = skipThinking ? undefined : thinkingOf(provider);
   let response;
 
   try {
@@ -191,7 +219,7 @@ export async function generateWithOpenAiCompatible(
             role: turn.role === "model" ? "assistant" : "user",
             content: turn.text,
           })),
-          ...openAiToolMessages(toolRounds),
+          ...openAiToolMessages(toolRounds, { withReasoning: openRouter }),
         ],
         ...(toolDefs?.length
           ? {
@@ -208,6 +236,11 @@ export async function generateWithOpenAiCompatible(
         ...(toolChoice
           ? { tool_choice: { type: "function", function: { name: toolChoice } } }
           : {}),
+        ...(thinking
+          ? openRouter
+            ? { reasoning: { effort: thinking } }
+            : { reasoning_effort: thinking }
+          : {}),
       }),
       signal: getTimeoutSignal(),
     });
@@ -219,16 +252,14 @@ export async function generateWithOpenAiCompatible(
     });
   }
 
-  // Some models and routes reject a forced Tool: ask again and let the model choose.
-  if (toolChoice && [400, 404, 422].includes(response.status)) {
-    return generateWithOpenAiCompatible(provider, {
-      systemInstruction,
-      turns,
-      toolDefs,
-      toolRounds,
-      apiKey,
-      fetchImpl,
-    });
+  // Some models and routes reject these extras. Drop thinking first, since the forced Tool
+  // matters more, then the forced Tool.
+  if ((thinking || toolChoice) && [400, 404, 422].includes(response.status)) {
+    const result = await generateWithOpenAiCompatible(
+      provider,
+      thinking ? { ...request, skipThinking: true } : { ...request, toolChoice: undefined },
+    );
+    return thinking ? { ...result, thinkingRejected: true } : result;
   }
   if (!response.ok) throw errorForStatus(response.status);
 
@@ -243,13 +274,16 @@ export async function generateWithOpenAiCompatible(
   }
 
   const message = data?.choices?.[0]?.message;
-  const toolCalls = (message?.tool_calls ?? []).map((call) => {
+  const toolCalls = (message?.tool_calls ?? []).map((call, index) => {
     const args = parseJsonObject(call.function?.arguments);
     return {
       id: call.id,
       name: call.function?.name,
       args: args ?? {},
       ...(args ? {} : { invalidArgs: true }),
+      ...(index === 0 && message.reasoning_details
+        ? { reasoningDetails: message.reasoning_details }
+        : {}),
     };
   });
   const usage = toUsage(data?.usage?.prompt_tokens, data?.usage?.completion_tokens);
@@ -277,6 +311,8 @@ export async function generateWithGemini(
     geminiClientFactory = (key) => new GoogleGenAI({ apiKey: key }),
   },
 ) {
+  const thinking = thinkingOf(provider);
+  let thinkingRejected = false;
   try {
     const merged = mergeTurns(turns);
     if (merged[0]?.role !== "user") {
@@ -285,39 +321,50 @@ export async function generateWithGemini(
       });
     }
     const ai = geminiClientFactory(apiKey);
-    const result = await ai.models.generateContent({
-      model: provider.model,
-      contents: [
-        ...merged.map((turn) => ({ role: turn.role, parts: [{ text: turn.text }] })),
-        ...geminiToolContents(toolRounds),
-      ],
-      config: {
-        systemInstruction,
-        ...(toolChoice
-          ? {
-              toolConfig: {
-                functionCallingConfig: { mode: "ANY", allowedFunctionNames: [toolChoice] },
-              },
-            }
-          : {}),
-        // Gemini rejects built-in googleSearch combined with function calling.
-        ...(toolDefs?.length
-          ? {
-              tools: [
-                {
-                  functionDeclarations: toolDefs.map((tool) => ({
-                    name: tool.name,
-                    description: tool.description,
-                    parametersJsonSchema: tool.parameters,
-                  })),
+    const send = (level) =>
+      ai.models.generateContent({
+        model: provider.model,
+        contents: [
+          ...merged.map((turn) => ({ role: turn.role, parts: [{ text: turn.text }] })),
+          ...geminiToolContents(toolRounds),
+        ],
+        config: {
+          systemInstruction,
+          ...(level ? { thinkingConfig: geminiThinkingConfig(provider.model, level) } : {}),
+          ...(toolChoice
+            ? {
+                toolConfig: {
+                  functionCallingConfig: { mode: "ANY", allowedFunctionNames: [toolChoice] },
                 },
-              ],
-            }
-          : googleSearch
-            ? { tools: [{ googleSearch: {} }] }
+              }
             : {}),
-      },
-    });
+          // Gemini rejects built-in googleSearch combined with function calling.
+          ...(toolDefs?.length
+            ? {
+                tools: [
+                  {
+                    functionDeclarations: toolDefs.map((tool) => ({
+                      name: tool.name,
+                      description: tool.description,
+                      parametersJsonSchema: tool.parameters,
+                    })),
+                  },
+                ],
+              }
+            : googleSearch
+              ? { tools: [{ googleSearch: {} }] }
+              : {}),
+        },
+      });
+    let result;
+    try {
+      result = await send(thinking);
+    } catch (error) {
+      if (!thinking || Number(error?.status || error?.statusCode) !== 400) throw error;
+      thinkingRejected = true;
+      result = await send();
+    }
+    const rejected = thinkingRejected ? { thinkingRejected } : {};
     const parts = result?.candidates?.[0]?.content?.parts ?? [];
     const toolCalls = parts
       .filter((part) => part.functionCall)
@@ -331,13 +378,13 @@ export async function generateWithGemini(
       result?.usageMetadata?.promptTokenCount,
       result?.usageMetadata?.candidatesTokenCount,
     );
-    if (toolCalls.length) return { text: "", toolCalls, usage };
+    if (toolCalls.length) return { text: "", toolCalls, usage, ...rejected };
     const text = result?.text;
     if (!text) throw new Error("Gemini returned no text");
     const sources = (result?.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [])
       .map((chunk) => chunk?.web?.uri)
       .filter(Boolean);
-    return { text, ...(sources.length ? { sources } : {}), usage };
+    return { text, ...(sources.length ? { sources } : {}), usage, ...rejected };
   } catch (error) {
     if (error instanceof AiProviderError) throw error;
     const status = Number(error?.status || error?.statusCode);
@@ -419,11 +466,12 @@ export function createAiProviderService({
     for (const [index, provider] of providers.entries()) {
       const startedAt = clock();
       try {
-        const result = await call(provider, request);
+        const { thinkingRejected, ...result } = await call(provider, request);
         logEvent("ai_request", {
           requestId: request.requestId,
           provider: provider.name,
           model: provider.model,
+          thinking: thinkingRejected ? "rejected" : (thinkingOf(provider) ?? "default"),
           status: "success",
           durationMs: clock() - startedAt,
           attempt: index + 1,
@@ -469,7 +517,7 @@ export function createAiProviderService({
       throw new AiProviderError("Provider was not found", { errorType: "configuration" });
 
     const startedAt = clock();
-    await call(provider, {
+    const result = await call(provider, {
       systemInstruction: "Reply with the single word OK.",
       turns: [{ role: "user", text: "Reply with the single word OK." }],
       ...request,
@@ -477,6 +525,7 @@ export function createAiProviderService({
     return {
       provider: provider.name,
       model: provider.model,
+      thinking: result.thinkingRejected ? "rejected" : (thinkingOf(provider) ?? "default"),
       durationMs: clock() - startedAt,
     };
   }

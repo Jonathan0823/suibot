@@ -5,6 +5,7 @@ import {
   getProviderApiKey,
   loadAiConfig,
   PROVIDER_TYPES,
+  THINKING_LEVELS,
 } from "../../modules/ai/config.js";
 import { encryptApiKey } from "../../modules/ai/crypto.js";
 import { filterModelIds, modelCatalog } from "../../modules/ai/modelCatalog.js";
@@ -67,6 +68,14 @@ function apiKeyOption(option, required = false) {
     .setName("api-key")
     .setDescription("Provider API key; never echoed or logged")
     .setRequired(required);
+}
+
+function thinkingOption(option) {
+  return option
+    .setName("thinking")
+    .setDescription("Thinking level (new providers: medium; default leaves it to the model)")
+    .setRequired(false)
+    .addChoices(...THINKING_LEVELS.map((level) => ({ name: level, value: level })));
 }
 
 async function reply(interaction, content) {
@@ -150,6 +159,7 @@ async function handleAdd(interaction) {
   const baseUrl = interaction.options.getString("base-url")?.trim() || null;
   const apiKey = interaction.options.getString("api-key");
   const priority = interaction.options.getInteger("priority") ?? 100;
+  const thinking = interaction.options.getString("thinking") ?? "medium";
 
   if (!name || !model) return reply(interaction, "Provider name and model are required.");
   if (type === PROVIDER_TYPES.OPENAI_COMPATIBLE && (!baseUrl || !apiKey)) {
@@ -170,6 +180,7 @@ async function handleAdd(interaction) {
       apiKeyIv: credentials.iv,
       apiKeyAuthTag: credentials.authTag,
       priority,
+      thinking,
     },
   });
   await reply(
@@ -178,11 +189,12 @@ async function handleAdd(interaction) {
   );
 }
 
-export function buildProviderUpdateData({ model, baseUrl, priority, credentials }) {
+export function buildProviderUpdateData({ model, baseUrl, priority, thinking, credentials }) {
   const data = {};
   if (model) data.model = model.trim();
   if (baseUrl) data.baseUrl = baseUrl.trim();
   if (priority !== null) data.priority = priority;
+  if (thinking) data.thinking = thinking;
   if (credentials) Object.assign(data, credentials);
   return data;
 }
@@ -206,6 +218,7 @@ async function handleUpdate(interaction) {
   const baseUrl = interaction.options.getString("base-url");
   const apiKey = interaction.options.getString("api-key");
   const priority = interaction.options.getInteger("priority");
+  const thinking = interaction.options.getString("thinking");
 
   if (provider.type === PROVIDER_TYPES.GEMINI && (baseUrl || apiKey)) {
     return reply(interaction, "Gemini uses the existing API_KEY environment variable.");
@@ -225,7 +238,7 @@ async function handleUpdate(interaction) {
   }
   await prisma.aiProvider.update({
     where: { name },
-    data: buildProviderUpdateData({ model, baseUrl, priority, credentials }),
+    data: buildProviderUpdateData({ model, baseUrl, priority, thinking, credentials }),
   });
   clearProviderCredentialCache(provider.id);
   const warning = model ? modelWarningFor(interaction, provider, model.trim()) : "";
@@ -260,7 +273,7 @@ async function handleList(interaction) {
 
   const lines = providers.map((provider) => {
     const credential = getCredentialLabel(provider);
-    return `${provider.priority}. ${safeText(provider.name)} | ${safeText(provider.type)} | ${safeText(provider.model)} | ${provider.enabled ? "enabled" : "disabled"} | ${credential}`;
+    return `${provider.priority}. ${safeText(provider.name)} | ${safeText(provider.type)} | ${safeText(provider.model)} | thinking: ${safeText(provider.thinking)} | ${provider.enabled ? "enabled" : "disabled"} | ${credential}`;
   });
   await reply(interaction, lines.join("\n"));
 }
@@ -278,7 +291,7 @@ async function handleTest(interaction) {
   });
   await reply(
     interaction,
-    `Provider "${safeText(result.provider)}" responded successfully using model "${safeText(result.model)}" in ${result.durationMs}ms.`,
+    `Provider "${safeText(result.provider)}" responded successfully using model "${safeText(result.model)}" (thinking: ${result.thinking}) in ${result.durationMs}ms.`,
   );
 }
 
@@ -309,7 +322,8 @@ export default {
         .addStringOption((option) => modelOption(option))
         .addStringOption((option) => baseUrlOption(option))
         .addStringOption((option) => apiKeyOption(option))
-        .addIntegerOption((option) => priorityOption(option)),
+        .addIntegerOption((option) => priorityOption(option))
+        .addStringOption((option) => thinkingOption(option)),
     )
     .addSubcommand((subcommand) =>
       subcommand
@@ -319,7 +333,8 @@ export default {
         .addStringOption((option) => modelOption(option, false))
         .addStringOption((option) => baseUrlOption(option))
         .addStringOption((option) => apiKeyOption(option))
-        .addIntegerOption((option) => priorityOption(option)),
+        .addIntegerOption((option) => priorityOption(option))
+        .addStringOption((option) => thinkingOption(option)),
     )
     .addSubcommand((subcommand) =>
       subcommand
