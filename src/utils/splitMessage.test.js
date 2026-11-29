@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import splitMessage from "./splitMessage.js";
+
+const fenceCount = (text) => text.split("\n").filter((l) => l.startsWith("```")).length;
+
+describe("splitMessage", () => {
+  it("returns short messages unchanged", () => {
+    expect(splitMessage("hello", 10)).toEqual(["hello"]);
+  });
+
+  it("splits on line boundaries and keeps every part within maxLength", () => {
+    const text = ["alpha", "bravo", "charlie", "delta", "echo"].join("\n");
+    const parts = splitMessage(text, 12);
+    expect(parts).toEqual(["alpha\nbravo", "charlie", "delta\necho"]);
+    for (const p of parts) expect(p.length).toBeLessThanOrEqual(12);
+  });
+
+  it("breaks a single line longer than maxLength at whitespace when possible", () => {
+    const parts = splitMessage("one two three four five six", 12);
+    expect(parts.every((p) => p.length > 0 && p.length <= 12)).toBe(true);
+    expect(parts.join(" ")).toBe("one two three four five six");
+    expect(parts[0]).toBe("one two");
+    expect(parts[1]).toBe("three four");
+  });
+
+  it("hard cuts a single line with no whitespace", () => {
+    const parts = splitMessage("x".repeat(25), 12);
+    expect(parts).toEqual(["x".repeat(12), "x".repeat(12), "x"]);
+  });
+
+  it("splits a code block longer than maxLength, closing and reopening the fence", () => {
+    const body = Array.from({ length: 8 }, (_, i) => `line ${i}`).join("\n");
+    const text = `intro\n\`\`\`js\n${body}\n\`\`\`\noutro`;
+    const parts = splitMessage(text, 40);
+    expect(parts.length).toBeGreaterThan(2);
+    for (const p of parts) {
+      expect(p.length).toBeGreaterThan(0);
+      expect(p.length).toBeLessThanOrEqual(40);
+      expect(fenceCount(p) % 2).toBe(0);
+    }
+    const reopened = parts.slice(1).filter((p) => p.startsWith("```js"));
+    expect(reopened.length).toBeGreaterThan(0);
+    const code = parts
+      .map((p) =>
+        p
+          .split("\n")
+          .filter((l) => l.startsWith("line "))
+          .join("\n"),
+      )
+      .filter(Boolean)
+      .join("\n");
+    expect(code).toBe(body);
+  });
+
+  it("splits an oversized single code line inside a block within maxLength", () => {
+    const text = `\`\`\`\n${"word ".repeat(30).trim()}\n\`\`\``;
+    const parts = splitMessage(text, 30);
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) {
+      expect(p.length).toBeGreaterThan(0);
+      expect(p.length).toBeLessThanOrEqual(30);
+    }
+  });
+
+  it("never returns empty or oversized parts for mixed random input", () => {
+    let seed = 42;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    const alphabet = "ab c\n\n`\t";
+    for (let round = 0; round < 200; round++) {
+      let text = "";
+      const len = Math.floor(rand() * 400) + 1;
+      for (let i = 0; i < len; i++) text += alphabet[Math.floor(rand() * alphabet.length)];
+      const max = Math.floor(rand() * 40) + 12;
+      const parts = splitMessage(text, max);
+      for (const p of parts) {
+        expect(p.length).toBeGreaterThan(0);
+        expect(p.length).toBeLessThanOrEqual(max);
+      }
+    }
+  });
+});
