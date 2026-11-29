@@ -41,6 +41,13 @@ describe("AI provider admin authorization", () => {
     expect(buildProviderUpdateData({ priority: null })).toEqual({});
   });
 
+  it("updates the thinking level only when given", () => {
+    expect(buildProviderUpdateData({ priority: null, thinking: "high" })).toEqual({
+      thinking: "high",
+    });
+    expect(buildProviderUpdateData({ priority: null, thinking: null })).toEqual({});
+  });
+
   it("labels credentials without exposing their values", () => {
     expect(getCredentialLabel({ type: "gemini" })).toBe("API_KEY env");
     expect(getCredentialLabel({ type: "openai-compatible", apiKeyCiphertext: "secret" })).toBe(

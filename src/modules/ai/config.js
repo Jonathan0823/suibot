@@ -6,6 +6,9 @@ export const PROVIDER_TYPES = {
   OPENAI_COMPATIBLE: "openai-compatible",
 };
 
+// "default" leaves thinking to the model: nothing is sent.
+export const THINKING_LEVELS = ["low", "medium", "high", "default"];
+
 const DEFAULT_GEMINI = {
   name: "gemini",
   type: PROVIDER_TYPES.GEMINI,
