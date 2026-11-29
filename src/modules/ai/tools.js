@@ -1,6 +1,8 @@
 const TIME_ZONE = "Asia/Jakarta";
 const CODE_GAMES = ["gi", "hsr", "zzz", "wuwa", "endfield"];
 const SHOWCASE_GAMES = ["genshin", "starrail"];
+// Models reuse the ids of get_redeem_codes here, so accept those too.
+const SHOWCASE_ALIASES = { gi: "genshin", hsr: "starrail" };
 const MAX_CODES_SHOWN = 10;
 
 function formatJakartaTime(date) {
@@ -129,7 +131,7 @@ export function createTools({ search, getCodes, getPlayer, now = () => new Date(
     {
       name: "get_player_showcase",
       description:
-        "Look up a Genshin Impact or Honkai Star Rail player profile and showcase characters (name, level, element, constellations or eidolons) by UID. Use only a UID the member gave in this Conversation; if none was given, ask them for it. Never guess a UID, player stats, or characters.",
+        "Look up a Genshin Impact or Honkai Star Rail player profile and showcase characters (name, level, element, constellations or eidolons) by UID. Game enum: genshin = Genshin Impact, starrail = Honkai Star Rail. Use only a UID the member gave in this Conversation; if none was given, ask them for it. Never guess a UID, player stats, or characters.",
       parameters: {
         type: "object",
         properties: {
@@ -139,8 +141,9 @@ export function createTools({ search, getCodes, getPlayer, now = () => new Date(
         required: ["game", "uid"],
       },
       async run({ game, uid }) {
-        if (!SHOWCASE_GAMES.includes(game)) throw new Error("unknown game");
-        return summarizePlayer(game, await getPlayer(game, String(uid)));
+        const id = SHOWCASE_ALIASES[game] ?? game;
+        if (!SHOWCASE_GAMES.includes(id)) throw new Error("unknown game");
+        return summarizePlayer(id, await getPlayer(id, String(uid)));
       },
     },
   ];
