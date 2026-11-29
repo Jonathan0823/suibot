@@ -29,7 +29,19 @@ export function createToolLoop({ generate, tools, logEvent = () => {} }) {
     parameters,
   }));
 
-  async function runTool(call, requestId) {
+  // Progress callbacks are UI only: their failures must never affect a Tool result.
+  function quietly(callback) {
+    try {
+      const value = callback();
+      value?.then?.(undefined, () => {});
+      return value;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function runTool(call, { requestId, onToolStart }) {
+    const done = quietly(() => onToolStart?.(call.name));
     const startedAt = Date.now();
     let output;
     let ok = true;
@@ -46,6 +58,7 @@ export function createToolLoop({ generate, tools, logEvent = () => {} }) {
         ? `Tool error: ${call.name} received invalid arguments. Tell the member you couldn't check right now; do not guess.`
         : `Tool error: ${call.name} failed${error?.userMessage ? ` (${error.userMessage})` : ""}. Tell the member you couldn't check right now; do not guess.`;
     }
+    if (typeof done === "function") quietly(done);
     logEvent("ai_tool_use", {
       requestId,
       tool: call.name,
@@ -68,9 +81,7 @@ export function createToolLoop({ generate, tools, logEvent = () => {} }) {
       const result = await generate({ ...request, toolDefs, toolRounds });
       if (round === 0) baseUsage = result.usage;
       if (!result.toolCalls?.length) return { ...result, usage: baseUsage };
-      const results = await Promise.all(
-        result.toolCalls.map((call) => runTool(call, request.requestId)),
-      );
+      const results = await Promise.all(result.toolCalls.map((call) => runTool(call, request)));
       toolRounds.push({ calls: result.toolCalls, results });
     }
     const last = await generate({ ...request, googleSearch: false, toolRounds });
