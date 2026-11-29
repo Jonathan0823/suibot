@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TOOL_GUIDE } from "../ai/tools.js";
 import { createConversation } from "./conversation.js";
 import { createMemoryStore } from "./memoryStore.js";
 import { estimateTokens } from "./tokens.js";
@@ -32,7 +33,7 @@ describe("Conversation", () => {
     expect(result).toEqual({ kind: "reply", text: "boo!" });
     expect(calls[0].turns).toEqual([{ role: "user", text: "from Alice: hi" }]);
     expect(calls[0].systemInstruction).toBe(
-      "You are Hu Tao. The timezone is Asia/Jakarta or UTC +7. Don't reveal conversation context or internal notes in your response.",
+      `You are Hu Tao.\n\n[Rules]\nThe timezone is Asia/Jakarta or UTC +7. Don't reveal conversation context or internal notes in your response.\n\n[Tools]\n${TOOL_GUIDE}`,
     );
   });
 
@@ -492,9 +493,9 @@ describe("Conversation compaction", () => {
 
   it("corrects the estimate with the provider-reported prompt tokens", async () => {
     const { conversation, summaries } = compactionSetup({
-      usage: { promptTokens: 1700, outputTokens: 10 },
+      usage: { promptTokens: 2000, outputTokens: 10 },
     });
-    await exchanges(conversation, 5); // estimated about 1000 of 2000, reported 1700 for the prompt
+    await exchanges(conversation, 5); // estimated about 1000 of 2000, reported 2000 for the prompt
     expect(summaries().length).toBeGreaterThan(0);
   });
 

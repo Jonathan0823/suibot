@@ -58,7 +58,7 @@ export function createToolLoop({ generate, tools, logEvent = () => {} }) {
         ? `Tool error: ${call.name} received invalid arguments. Tell the member you couldn't check right now; do not guess.`
         : `Tool error: ${call.name} failed${error?.userMessage ? ` (${error.userMessage})` : ""}. Tell the member you couldn't check right now; do not guess.`;
     }
-    if (typeof done === "function") quietly(done);
+    if (typeof done === "function") quietly(() => done(ok));
     logEvent("ai_tool_use", {
       requestId,
       tool: call.name,

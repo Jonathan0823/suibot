@@ -224,4 +224,14 @@ describe("Tool descriptions", () => {
     const desc = toolsWith().web_search.description;
     expect(desc).toMatch(/instead of answering from memory/);
   });
+
+  it.each([
+    ["hsr", "starrail"],
+    ["gi", "genshin"],
+  ])("accepts the redeem code game id %s for the showcase", async (given, expected) => {
+    const getPlayer = vi.fn(async () => ({ player: {} }));
+    const tool = createTools({ getPlayer }).find((t) => t.name === "get_player_showcase");
+    await tool.run({ game: given, uid: "800000002" });
+    expect(getPlayer).toHaveBeenCalledWith(expected, "800000002");
+  });
 });
